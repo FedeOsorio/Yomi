@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { Rating } from 'ts-fsrs';
 import { DeckWithStats, getDecksWithStats } from '../../lib/deck-service';
 import { PinyinBreakdownItem } from '../../lib/pinyin-utils';
-import { canBuildDynamicSession } from '../../lib/dynamic-options';
+import { canBuildDynamicSession, DynamicQuestionType } from '../../lib/dynamic-options';
 import {
   DueCardWithContext,
   getDueCards,
@@ -26,6 +26,7 @@ export interface ReviewState {
   selectedDeckName: string;
   isPracticeMode: boolean;
   studyMode: StudyMode;
+  dynamicTarget: DynamicQuestionType;
   deckPool: DueCardWithContext[];
   showMethodModal: boolean;
   pendingSelection: {
@@ -65,7 +66,8 @@ export interface ReviewState {
     deckName: string,
     practiceMode?: boolean,
     studyMode?: StudyMode,
-    overrideCards?: DueCardWithContext[]
+    overrideCards?: DueCardWithContext[],
+    dynamicTarget?: DynamicQuestionType
   ) => Promise<boolean>;
   exitSession: () => void;
   setInputReading: (val: string) => void;
@@ -96,6 +98,7 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
   selectedDeckName: '',
   isPracticeMode: false,
   studyMode: 'classic',
+  dynamicTarget: 'reading',
   deckPool: [],
   showMethodModal: false,
   pendingSelection: null,
@@ -159,7 +162,14 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
 
   setShowMethodModal: (show) => set({ showMethodModal: show }),
 
-  startSession: async (deckId, deckName, practiceMode = false, studyMode = 'classic', overrideCards) => {
+  startSession: async (
+    deckId,
+    deckName,
+    practiceMode = false,
+    studyMode = 'classic',
+    overrideCards,
+    dynamicTarget = 'reading'
+  ) => {
     set({ loading: true });
 
     try {
@@ -173,7 +183,7 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
       if (studyMode === 'dynamic') {
         const pool = allDeckCards;
         // Si no hay suficientes palabras/opciones en el mazo, no iniciar el modo dinámico
-        if (pool.length < 3 || (cards.length > 0 && !canBuildDynamicSession(cards, pool))) {
+        if (pool.length < 3 || (cards.length > 0 && !canBuildDynamicSession(cards, pool, dynamicTarget))) {
           return false;
         }
       }
@@ -189,6 +199,7 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
         selectedDeckName: deckName,
         isPracticeMode: practiceMode,
         studyMode,
+        dynamicTarget,
         deckPool: studyMode === 'dynamic' ? allDeckCards : [],
         sessionCompleted: false,
         sessionCount: 0,
@@ -215,6 +226,7 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
       selectedDeckId: null,
       selectedDeckName: '',
       studyMode: 'classic',
+      dynamicTarget: 'reading',
       deckPool: [],
       sessionCompleted: false,
       dueCards: [],

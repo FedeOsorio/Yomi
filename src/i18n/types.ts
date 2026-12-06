@@ -247,6 +247,11 @@ export interface TranslationSchema {
     classicModeDesc: string;
     dynamicMode: string;
     dynamicModeDesc: string;
+    dynamicEvaluateTitle: string;
+    dynamicEvaluateReading: string;
+    dynamicEvaluateReadingDesc: string;
+    dynamicEvaluateMeaning: string;
+    dynamicEvaluateMeaningDesc: string;
     dynamicChooseReading: string;
     dynamicChooseMeaning: string;
     dynamicYourChoice: string;

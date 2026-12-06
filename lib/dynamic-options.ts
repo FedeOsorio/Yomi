@@ -1,4 +1,5 @@
-import { formatJapaneseReading, getEffectiveCardLanguage, toNormalizedHiragana } from './japanese-utils';
+import { getEffectiveCardLanguage, toNormalizedHiragana } from './japanese-utils';
+import { JLPT_KANJI_READINGS, mainKanjiReadings } from './jlpt-data';
 import { toSearchKey } from './pinyin-utils';
 import { parseAux } from './word-aux';
 
@@ -86,17 +87,108 @@ function formatMeaningLabel(meanings: string[]): string {
   return combined.length <= 48 ? combined : first;
 }
 
-function formatCardReading(card: DynamicCardCandidate, lang: string): string {
-  const raw = (card.displayReading || '').trim();
+const OKURIGANA_MARKERS = /[・\.\-\~〜\(\)（）\[\]]/g;
+
+function firstCleanReadingPart(raw?: string): string {
   if (!raw) return '';
-  return lang.startsWith('ja') ? formatJapaneseReading(raw) : raw;
+  const first = raw.split(/[,、\/]/)[0] || '';
+  return first.replace(OKURIGANA_MARKERS, '').trim();
+}
+
+function cleanExplicitKanjiReadings(raw: string): string {
+  return raw
+    .replace(/\b(on|kun)\s*[:：]\s*/gi, '')
+    .replace(/\s*[•\/]\s*/g, ' · ')
+    .replace(OKURIGANA_MARKERS, '')
+    .trim();
+}
+
+function isKanaOnly(text: string): boolean {
+  const cleaned = text.replace(/[\s・ー〜~]/g, '');
+  return cleaned.length > 0 && /^[\u3040-\u309f\u30a0-\u30ff]+$/.test(cleaned);
+}
+
+/**
+ * Resuelve la lectura de la tarjeta para usar como opción en Modo Dinámico.
+ * Para kanji sueltos o tarjetas donde `displayReading` quedó vacío o igual al propio kanji,
+ * recupera las lecturas On/Kun guardadas en `auxiliaryInfo` o en el catálogo de kanji.
+ * Devuelve `''` si la palabra ya está escrita solo en kana (no tiene lectura distinta).
+ */
+export function resolveCardReadingLabel(card: DynamicCardCandidate): string {
+  const lang = getEffectiveCardLanguage(card);
+  const text = (card.displayText || '').trim();
+  const rawReading = (card.displayReading || '').trim();
+
+  if (lang.startsWith('ja')) {
+    const hasKanji = /[\u4e00-\u9faf]/.test(text);
+    const isSingleKanji = /^[\u4e00-\u9faf]$/.test(text);
+
+    // 1. displayReading válido y distinto al texto del frente
+    if (rawReading && rawReading !== text) {
+      const hiraText = toNormalizedHiragana(text);
+      const hiraRead = normalizeReadingForCompare(rawReading, lang);
+      if (hiraRead && (hasKanji || hiraText !== hiraRead)) {
+        if (/\b(on|kun)\b/i.test(rawReading) || rawReading.includes('/')) {
+          return cleanExplicitKanjiReadings(rawReading);
+        }
+        return rawReading.replace(OKURIGANA_MARKERS, '').trim();
+      }
+    }
+
+    // 2. Kanji con lecturas On/Kun en auxiliaryInfo o catálogo de kanji
+    const aux = parseAux(card.auxiliaryInfo);
+    let onRaw = aux.onReading || '';
+    let kunRaw = aux.kunReading || '';
+
+    if (!onRaw && !kunRaw && isSingleKanji) {
+      const jlpt = JLPT_KANJI_READINGS[text];
+      if (jlpt) {
+        onRaw = jlpt.on || '';
+        kunRaw = jlpt.kun || '';
+      } else {
+        const dict = mainKanjiReadings(text);
+        if (dict) {
+          onRaw = dict.on || '';
+          kunRaw = dict.kun || '';
+        }
+      }
+    }
+
+    const firstKun = firstCleanReadingPart(kunRaw);
+    const firstOn = firstCleanReadingPart(onRaw);
+    const combined: string[] = [];
+    if (firstKun) combined.push(firstKun);
+    if (firstOn && toNormalizedHiragana(firstOn) !== toNormalizedHiragana(firstKun)) {
+      combined.push(firstOn);
+    }
+    if (combined.length > 0) {
+      return combined.join(' · ');
+    }
+
+    if (aux.kanjiReadings) {
+      const cleaned = cleanExplicitKanjiReadings(aux.kanjiReadings);
+      if (cleaned && cleaned !== text) return cleaned;
+    }
+
+    return '';
+  }
+
+  if (lang.startsWith('zh')) {
+    if (!rawReading || rawReading.toLowerCase() === text.toLowerCase()) return '';
+    return rawReading;
+  }
+
+  if (!rawReading || rawReading.toLowerCase() === text.toLowerCase()) return '';
+  return rawReading;
 }
 
 function normalizeReadingForCompare(reading: string, lang: string): string {
   if (!reading) return '';
   if (lang.startsWith('ja')) {
     return toNormalizedHiragana(
-      reading.replace(/^(on|kun|音|訓)[:：\s]*/gi, '').replace(/[・•\s]/g, '')
+      reading
+        .replace(/\b(on|kun|音|訓)\s*[:：]?\s*/gi, '')
+        .replace(/[・•·\/\s,、\.\-\~〜\(\)（）\[\]]/g, '')
     );
   }
   if (lang.startsWith('zh')) {
@@ -105,35 +197,28 @@ function normalizeReadingForCompare(reading: string, lang: string): string {
   return normalizeTextLocal(reading);
 }
 
-function isKanaOnly(text: string): boolean {
-  const cleaned = text.replace(/[\s・ー〜~]/g, '');
-  return cleaned.length > 0 && /^[\u3040-\u309f\u30a0-\u30ff]+$/.test(cleaned);
-}
-
-/** Indica si la lectura aporta información distinta al texto mostrado en el frente. */
+/** Indica si la tarjeta tiene una lectura distinta al texto mostrado en el frente. */
 export function hasDistinctReading(card: DynamicCardCandidate): boolean {
-  const rawReading = (card.displayReading || '').trim();
-  if (!rawReading) return false;
-  const lang = getEffectiveCardLanguage(card);
-  const text = (card.displayText || '').trim();
-
-  if (lang.startsWith('ja')) {
-    const hiraText = toNormalizedHiragana(text);
-    const hiraRead = normalizeReadingForCompare(rawReading, lang);
-    return Boolean(hiraRead) && hiraText !== hiraRead;
-  }
-  if (lang.startsWith('zh')) {
-    const normRead = normalizeReadingLocal(rawReading);
-    return Boolean(normRead) && text.toLowerCase() !== rawReading.toLowerCase();
-  }
-  return rawReading.toLowerCase() !== text.toLowerCase();
+  return resolveCardReadingLabel(card) !== '';
 }
 
-export function getDynamicQuestionType(card: DynamicCardCandidate): DynamicQuestionType {
+export function getDynamicQuestionType(
+  card: DynamicCardCandidate,
+  preferredMode?: DynamicQuestionType
+): DynamicQuestionType {
   const meanings = extractCardMeanings(card);
+  const reading = resolveCardReadingLabel(card);
+
+  if (preferredMode === 'meaning') {
+    return meanings.length > 0 ? 'meaning' : 'reading';
+  }
+  if (preferredMode === 'reading') {
+    return reading ? 'reading' : 'meaning';
+  }
+
   const asksMeaning = card.deckAnswerMode === 'meaning' && meanings.length > 0;
   if (asksMeaning) return 'meaning';
-  if (hasDistinctReading(card)) return 'reading';
+  if (reading) return 'reading';
   return meanings.length > 0 ? 'meaning' : 'reading';
 }
 
@@ -199,12 +284,23 @@ function levenshteinDistance(a: string, b: string): number {
   return prev[b.length];
 }
 
+function extractTrailingKana(displayText: string): string {
+  const match = (displayText || '').trim().match(/[\u4e00-\u9faf]([\u3040-\u309f\u30a0-\u30ff]+)$/);
+  if (!match || !match[1]) return '';
+  return toNormalizedHiragana(match[1]);
+}
+
 /**
  * Calcula la similitud entre la respuesta correcta y un candidato distractor:
+ * - Si la consigna muestra okurigana final (ej. 見る -> る, 食べる -> べる), exige priorizar opciones con la misma terminación para no delatar la respuesta.
  * - Prioridad 1: coincidencia en los primeros 2 o 3+ caracteres (prefijo común).
- * - Prioridad 2: prefijo de 1 carácter, sufijo común, bigramas, distancia de edición y cercanía de longitud.
+ * - Prioridad 2: para palabras cortas (<= 2 caracteres), prioriza coincidir la terminación y longitud antes que solo 1 carácter inicial; luego sufijo, bigramas y distancia de edición.
  */
-export function scoreOptionSimilarity(targetNorm: string, candNorm: string): number {
+export function scoreOptionSimilarity(
+  targetNorm: string,
+  candNorm: string,
+  requiredTrailingKana: string = ''
+): number {
   const lcp = commonPrefixLen(targetNorm, candNorm);
   const lcs = commonSuffixLen(targetNorm, candNorm);
   const dice = bigramDice(targetNorm, candNorm);
@@ -214,15 +310,31 @@ export function scoreOptionSimilarity(targetNorm: string, candNorm: string): num
   const lengthPenalty = Math.min(15, Math.abs(targetNorm.length - candNorm.length)) * 10;
 
   let score = 0;
-  if (lcp >= 3) {
-    score = 3000 + Math.min(lcp, 12) * 100;
-  } else if (lcp === 2) {
-    score = 2000;
-  } else if (lcp === 1) {
-    score = 900;
+
+  if (requiredTrailingKana) {
+    if (candNorm.endsWith(requiredTrailingKana)) {
+      score += 4500;
+    } else if (requiredTrailingKana.length > 1 && candNorm.endsWith(requiredTrailingKana.slice(-1))) {
+      score += 3500;
+    }
   }
 
-  score += lcs >= 3 ? 650 : lcs === 2 ? 450 : lcs === 1 ? 150 : 0;
+  if (lcp >= 3) {
+    score += 3000 + Math.min(lcp, 12) * 100;
+  } else if (lcp === 2) {
+    score += 2000;
+  } else if (lcp === 1) {
+    score += targetNorm.length <= 2 ? 700 : 900;
+  }
+
+  if (targetNorm.length <= 2) {
+    if (lcs >= 1) {
+      score += 1400 + (candNorm.length === targetNorm.length ? 300 : 0);
+    }
+  } else {
+    score += lcs >= 3 ? 650 : lcs === 2 ? 450 : lcs === 1 ? 150 : 0;
+  }
+
   score += Math.round(dice * 500);
   score += Math.round(levSim * 400);
   score += Math.round(jaccard * 200);
@@ -246,24 +358,48 @@ function shuffleArray<T>(items: T[]): T[] {
  */
 export function buildDynamicOptionsForCard(
   card: DynamicCardCandidate,
-  deckPool: DynamicCardCandidate[]
+  deckPool: DynamicCardCandidate[],
+  preferredMode?: DynamicQuestionType
 ): DynamicQuestion | null {
   if (deckPool.length < 3) return null;
 
   const lang = getEffectiveCardLanguage(card);
-  const type = getDynamicQuestionType(card);
+  const type = getDynamicQuestionType(card, preferredMode);
 
   let correctLabel = '';
   let targetNorm = '';
   const forbiddenNorms = new Set<string>();
 
   if (type === 'reading') {
-    correctLabel = formatCardReading(card, lang);
+    correctLabel = resolveCardReadingLabel(card);
     targetNorm = normalizeReadingForCompare(correctLabel, lang);
     if (!correctLabel || !targetNorm) return null;
     forbiddenNorms.add(targetNorm);
     const promptNorm = normalizeReadingForCompare(card.displayText || '', lang);
     if (promptNorm) forbiddenNorms.add(promptNorm);
+
+    // Excluir otras lecturas válidas de la misma tarjeta (On/Kun o variantes) para no usarlas como distractores falsos
+    if (lang.startsWith('ja')) {
+      const text = (card.displayText || '').trim();
+      const aux = parseAux(card.auxiliaryInfo);
+      const jlpt = /^[\u4e00-\u9faf]$/.test(text) ? JLPT_KANJI_READINGS[text] : undefined;
+      const extraSources = [
+        card.displayReading,
+        aux.onReading,
+        aux.kunReading,
+        aux.kanjiReadings,
+        jlpt?.essential,
+        jlpt?.on,
+        jlpt?.kun,
+      ];
+      for (const src of extraSources) {
+        if (!src) continue;
+        for (const part of src.split(/[,、\/•·;\n]/)) {
+          const normPart = normalizeReadingForCompare(part, lang);
+          if (normPart) forbiddenNorms.add(normPart);
+        }
+      }
+    }
   } else {
     const meanings = extractCardMeanings(card);
     correctLabel = formatMeaningLabel(meanings);
@@ -276,6 +412,7 @@ export function buildDynamicOptionsForCard(
     }
   }
 
+  const requiredTrailingKana = type === 'reading' && lang.startsWith('ja') ? extractTrailingKana(card.displayText || '') : '';
   const seenCandidates = new Map<string, { id: string; label: string; score: number }>();
 
   for (const other of deckPool) {
@@ -286,7 +423,7 @@ export function buildDynamicOptionsForCard(
     let candNorm = '';
 
     if (type === 'reading') {
-      candLabel = formatCardReading(other, otherLang);
+      candLabel = resolveCardReadingLabel(other);
       if (!candLabel && otherLang.startsWith('ja') && isKanaOnly(other.displayText || '')) {
         candLabel = (other.displayText || '').trim();
       }
@@ -301,7 +438,7 @@ export function buildDynamicOptionsForCard(
     if (seenCandidates.has(candNorm)) continue;
 
     // Pequeño jitter (< 5) solo para desempatar puntajes idénticos entre sesiones
-    const score = scoreOptionSimilarity(targetNorm, candNorm) + Math.random() * 4;
+    const score = scoreOptionSimilarity(targetNorm, candNorm, requiredTrailingKana) + Math.random() * 4;
     seenCandidates.set(candNorm, { id: other.id, label: candLabel, score });
   }
 
@@ -327,8 +464,9 @@ export function buildDynamicOptionsForCard(
 /** Verifica que el mazo pueda armar 3 opciones distintas para cada tarjeta de la sesión. */
 export function canBuildDynamicSession(
   sessionCards: DynamicCardCandidate[],
-  deckPool: DynamicCardCandidate[]
+  deckPool: DynamicCardCandidate[],
+  preferredMode?: DynamicQuestionType
 ): boolean {
   if (deckPool.length < 3 || sessionCards.length === 0) return false;
-  return sessionCards.every((card) => buildDynamicOptionsForCard(card, deckPool) !== null);
+  return sessionCards.every((card) => buildDynamicOptionsForCard(card, deckPool, preferredMode) !== null);
 }

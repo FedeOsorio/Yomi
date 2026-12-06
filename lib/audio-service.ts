@@ -175,7 +175,11 @@ export async function speakText(
   }
 
   try {
-    const voiceIdentifier = await getBestVoiceForLanguage(targetLang);
+    stopMediaAudio();
+    const [voiceIdentifier, wasSpeaking] = await Promise.all([
+      getBestVoiceForLanguage(targetLang),
+      Speech.isSpeakingAsync().catch(() => false),
+    ]);
     console.log(
       '[AudioService] SPEAKING:',
       cleanText,
@@ -188,9 +192,11 @@ export async function speakText(
       'voice:',
       voiceIdentifier || 'system-default'
     );
-    await Speech.stop();
-    // Pausa breve para garantizar que el servicio nativo de Android TTS haya purgado la cola previa (TextToSpeech.QUEUE_ADD)
-    await new Promise((res) => setTimeout(res, 40));
+    if (wasSpeaking) {
+      await Speech.stop();
+      // Pausa breve para garantizar que el servicio nativo de Android TTS haya purgado la cola previa (TextToSpeech.QUEUE_ADD)
+      await new Promise((res) => setTimeout(res, 40));
+    }
     // Mientras se preparaba llegó otro pedido o se pidió silencio: este ya no habla
     if (generation !== speakGeneration) {
       options?.onStopped?.();
@@ -248,12 +254,13 @@ export async function speakCard(
   languageCode: string = 'zh-CN',
   opts?: SpeakOptions & { side?: 'front' | 'back'; reading?: string; role?: 'word' | 'sentence'; useCardMedia?: boolean }
 ): Promise<void> {
-  await stopSpeech();
-
   if (opts?.useCardMedia) {
     const aux = parseAux(card.auxiliaryInfo);
     const audioUri = opts.role === 'sentence' ? getCardSentenceAudio(aux) : getCardAudio(aux, opts.side);
-    if (audioUri && (await playMediaAudio(audioUri, opts))) return;
+    if (audioUri) {
+      await stopSpeech();
+      if (await playMediaAudio(audioUri, opts)) return;
+    }
   }
 
   const text = card.displayText || card.simplified || '';

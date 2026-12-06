@@ -39,6 +39,7 @@ interface ReviewCardProps {
   colors: Colors;
   frontStyle: object;
   backStyle: object;
+  autoAdvanceStyle?: object;
   onSubmitText: () => void;
   studyMode?: StudyMode;
   dynamicQuestion?: DynamicQuestion | null;
@@ -59,6 +60,7 @@ export function ReviewCard({
   colors,
   frontStyle,
   backStyle,
+  autoAdvanceStyle,
   onSubmitText,
   studyMode = 'classic',
   dynamicQuestion = null,
@@ -319,6 +321,18 @@ export function ReviewCard({
                   {t('review.dynamicYourChoice', { choice: selectedDynamicOptionLabel })}
                 </Text>
               )}
+
+            {studyMode === 'dynamic' && autoAdvanceStyle && (
+              <View style={[styles.autoAdvanceTrack, { backgroundColor: colors.surfaceHighlight }]}>
+                <Animated.View
+                  style={[
+                    styles.autoAdvanceFill,
+                    { backgroundColor: evaluation?.isReadingCorrect ? '#10B981' : colors.primary },
+                    autoAdvanceStyle,
+                  ]}
+                />
+              </View>
+            )}
           </>
         )}
       </Animated.View>
@@ -467,6 +481,19 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     marginTop: Spacing.xs,
     textAlign: 'center',
+  },
+  autoAdvanceTrack: {
+    width: '100%',
+    height: 3,
+    borderRadius: 2,
+    overflow: 'hidden',
+    marginTop: Spacing.sm,
+  },
+  autoAdvanceFill: {
+    width: '100%',
+    height: '100%',
+    borderRadius: 2,
+    transformOrigin: 'left',
   },
   customFrontBox: {
     flex: 1,
