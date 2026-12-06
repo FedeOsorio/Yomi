@@ -6,6 +6,7 @@ export type CustomCardAction = 'soon' | 'later' | 'next_day' | 'learned' | 'neve
 
 interface ReviewBottomBarProps {
   isCustomCard: boolean;
+  isDynamicMode?: boolean;
   isChecked: boolean;
   isProcessing: boolean;
   bottomInset: number;
@@ -26,6 +27,7 @@ interface ReviewBottomBarProps {
 /** Botones inferiores de la sesión; cambian según el tipo de tarjeta y si ya se respondió. */
 export function ReviewBottomBar({
   isCustomCard,
+  isDynamicMode = false,
   isChecked,
   isProcessing,
   bottomInset,
@@ -131,13 +133,22 @@ export function ReviewBottomBar({
       ) : (
         !isChecked ? (
           <View style={styles.actionButtonsRow}>
-            <TouchableOpacity style={[styles.giveUpBtn, { backgroundColor: colors.surfaceHighlight, borderColor: colors.border }]} onPress={onGiveUp}>
+            <TouchableOpacity
+              style={[
+                styles.giveUpBtn,
+                { backgroundColor: colors.surfaceHighlight, borderColor: colors.border },
+                isDynamicMode && { marginRight: 0 },
+              ]}
+              onPress={onGiveUp}
+            >
               <Text style={[styles.giveUpBtnText, { color: colors.textMuted }]}>{t('review.iDontKnow')}</Text>
             </TouchableOpacity>
 
-            <TouchableOpacity style={[styles.checkBtn, { backgroundColor: colors.primary }]} onPress={onCheck}>
-              <Text style={styles.checkBtnText}>{t('review.check')}</Text>
-            </TouchableOpacity>
+            {!isDynamicMode && (
+              <TouchableOpacity style={[styles.checkBtn, { backgroundColor: colors.primary }]} onPress={onCheck}>
+                <Text style={styles.checkBtnText}>{t('review.check')}</Text>
+              </TouchableOpacity>
+            )}
           </View>
         ) : (
           <View style={styles.actionButtonsRow}>

@@ -1,7 +1,8 @@
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -12,25 +13,26 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Rating } from 'ts-fsrs';
 import { speakCard, stopSpeech } from '../../../lib/audio-service';
+import { buildDynamicOptionsForCard, DynamicOption } from '../../../lib/dynamic-options';
 import { detectTextLanguage, getEffectiveCardLanguage } from '../../../lib/japanese-utils';
 import { calculateChineseAccuracyScore } from '../../../lib/pinyin-utils';
 import { JLPT_KANJI_READINGS } from '../../../lib/jlpt-data';
 import { singleKanjiReadings } from '../../../lib/answer-match';
 import { hasAnkiCardRef, parseAux } from '../../../lib/word-aux';
 import {
-  calculateReviewRating,
-  checkMeaningMatch,
   asksForMeaning,
+  checkMeaningMatch,
   checkReadingMatch,
+  DueCardWithContext,
   getCardMeaningTargets,
   isCustomReviewCard,
+  nextLaterHours,
   nextLearnedInterval,
   removeCardFromReview,
   rescheduleCardLater,
   rescheduleCardLearned,
-  resetCardLaterHours,
-  nextLaterHours,
   rescheduleCardNextDay,
+  resetCardLaterHours,
 } from '../../../lib/srs-engine';
 import { useTheme } from '../../../providers/ThemeProvider';
 import { ConjugationPracticeModal } from '../../components/ConjugationPracticeModal';
@@ -45,7 +47,7 @@ import { useTranslation } from '../../i18n';
 import { useCardFlip } from '../../hooks/review/useCardFlip';
 import { useCardMeanings } from '../../hooks/review/useCardMeanings';
 import { useSessionLifecycle } from '../../hooks/review/useSessionLifecycle';
-import { CardEvaluation, useReviewStore } from '../../stores/reviewStore';
+import { CardEvaluation, StudyMode, useReviewStore } from '../../stores/reviewStore';
 import { useSingleNavigation } from '../../hooks/useSingleNavigation';
 
 /**
@@ -63,6 +65,9 @@ export default function ReviewScreen() {
   const decksList = useReviewStore((s) => s.decksList);
   const selectedDeckId = useReviewStore((s) => s.selectedDeckId);
   const selectedDeckName = useReviewStore((s) => s.selectedDeckName);
+  const isPracticeMode = useReviewStore((s) => s.isPracticeMode);
+  const studyMode = useReviewStore((s) => s.studyMode);
+  const deckPool = useReviewStore((s) => s.deckPool);
   const showMethodModal = useReviewStore((s) => s.showMethodModal);
   const pendingSelection = useReviewStore((s) => s.pendingSelection);
   const dueCards = useReviewStore((s) => s.dueCards);
@@ -89,29 +94,53 @@ export default function ReviewScreen() {
     saveCardReview,
     reinsertCurrentCardAhead,
     updateCardAux,
+    getFailedPracticeCards,
   } = useReviewStore.getState();
 
   const flip = useCardFlip();
 
   const currentCard = dueCards[currentIndex] || null;
   const meaningsList = useCardMeanings(currentCard);
+  const [selectedDynamicOption, setSelectedDynamicOption] = useState<{ id: string; label: string } | null>(null);
+
+  const dynamicQuestion = useMemo(() => {
+    if (studyMode !== 'dynamic' || !currentCard || isCustomReviewCard(currentCard)) return null;
+    return buildDynamicOptionsForCard(currentCard, deckPool);
+  }, [studyMode, currentCard, currentIndex, deckPool]);
 
   // Práctica de conjugaciones (se abre desde el modal de opciones)
   const [conjugationDeck, setConjugationDeck] = useState<{ id: string; name: string } | null>(null);
 
   // ───────────── Sesión ─────────────
 
-  const handleStartSession = async (deckId: string, deckName: string, practiceMode = false) => {
+  const handleStartSession = async (
+    deckId: string,
+    deckName: string,
+    practiceMode = false,
+    mode: StudyMode = 'classic',
+    overrideCards?: DueCardWithContext[]
+  ) => {
     resetCurrentCardForm();
+    setSelectedDynamicOption(null);
     flip.reset();
-    await startSession(deckId, deckName, practiceMode);
+    return await startSession(deckId, deckName, practiceMode, mode, overrideCards);
   };
 
   const handleSelectClassic = async () => {
     if (!pendingSelection) return;
     const { deckId, deckName, hasDue } = pendingSelection;
     setShowMethodModal(false);
-    await handleStartSession(deckId, deckName, !hasDue);
+    await handleStartSession(deckId, deckName, !hasDue, 'classic');
+  };
+
+  const handleSelectDynamic = async () => {
+    if (!pendingSelection) return;
+    const { deckId, deckName, hasDue } = pendingSelection;
+    setShowMethodModal(false);
+    const started = await handleStartSession(deckId, deckName, !hasDue, 'dynamic');
+    if (!started) {
+      Alert.alert(t('review.dynamicInsufficientTitle'), t('review.dynamicInsufficientMsg'));
+    }
   };
 
   const handleOpenConjugation = (deckId: string, deckName: string) => {
@@ -227,7 +256,19 @@ export default function ReviewScreen() {
 
   const handleGiveUp = () => {
     if (!currentCard) return;
+    setSelectedDynamicOption(null);
     revealAnswer({ isReadingCorrect: false, isMeaningCorrect: false, computedRating: Rating.Again });
+  };
+
+  const handleSelectDynamicOption = (option: DynamicOption) => {
+    if (!currentCard || isChecked || isProcessing || selectedDynamicOption) return;
+    setSelectedDynamicOption({ id: option.id, label: option.label });
+    const isCorrect = option.isCorrect;
+    revealAnswer({
+      isReadingCorrect: isCorrect,
+      isMeaningCorrect: isCorrect,
+      computedRating: isCorrect ? Rating.Good : Rating.Again,
+    });
   };
 
   const handleNextCard = async () => {
@@ -243,7 +284,14 @@ export default function ReviewScreen() {
       console.error('Error al guardar repaso FSRS:', e);
     }
     // El contenido cambia a mitad del giro, cuando la tarjeta está de perfil
-    flip.showFront(260, () => setIsProcessing(false), () => advanceCard());
+    flip.showFront(
+      260,
+      () => setIsProcessing(false),
+      () => {
+        setSelectedDynamicOption(null);
+        advanceCard();
+      }
+    );
   };
 
   // ───────────── Tarjetas personalizadas ─────────────
@@ -311,6 +359,7 @@ export default function ReviewScreen() {
           colors={colors}
           onClose={() => setShowMethodModal(false)}
           onSelectClassic={handleSelectClassic}
+          onSelectDynamic={handleSelectDynamic}
           onSelectConjugation={() => {
             if (pendingSelection) handleOpenConjugation(pendingSelection.deckId, pendingSelection.deckName);
           }}
@@ -339,10 +388,20 @@ export default function ReviewScreen() {
           sessionCount={sessionCount}
           selectedDeckName={selectedDeckName}
           failedCount={sessionFailedCount}
+          isPracticeMode={isPracticeMode}
           colors={colors}
           onExitSession={handleExitSession}
-          onPracticeAll={() => handleStartSession(selectedDeckId, selectedDeckName, true)}
-          onReviewDueAgain={() => handleStartSession(selectedDeckId, selectedDeckName, false)}
+          onPracticeAll={() => handleStartSession(selectedDeckId, selectedDeckName, true, studyMode)}
+          onReviewDueAgain={() => {
+            if (isPracticeMode) {
+              const failedCards = getFailedPracticeCards();
+              if (failedCards.length > 0) {
+                handleStartSession(selectedDeckId, selectedDeckName, true, studyMode, failedCards);
+              }
+              return;
+            }
+            handleStartSession(selectedDeckId, selectedDeckName, false, studyMode);
+          }}
         />
       </View>
     );
@@ -367,6 +426,11 @@ export default function ReviewScreen() {
         frontStyle={flip.frontStyle}
         backStyle={flip.backStyle}
         onSubmitText={handleCheck}
+        studyMode={studyMode}
+        dynamicQuestion={dynamicQuestion}
+        selectedDynamicOptionId={selectedDynamicOption?.id ?? null}
+        selectedDynamicOptionLabel={selectedDynamicOption?.label ?? null}
+        onSelectDynamicOption={handleSelectDynamicOption}
       />
     </ScrollView>
   );
@@ -411,6 +475,7 @@ export default function ReviewScreen() {
 
       <ReviewBottomBar
         isCustomCard={isCustomCard}
+        isDynamicMode={studyMode === 'dynamic'}
         isChecked={isChecked}
         isProcessing={isProcessing}
         bottomInset={insets.bottom}

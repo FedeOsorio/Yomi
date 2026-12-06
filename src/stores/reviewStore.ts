@@ -2,12 +2,15 @@ import { create } from 'zustand';
 import { Rating } from 'ts-fsrs';
 import { DeckWithStats, getDecksWithStats } from '../../lib/deck-service';
 import { PinyinBreakdownItem } from '../../lib/pinyin-utils';
+import { canBuildDynamicSession } from '../../lib/dynamic-options';
 import {
   DueCardWithContext,
   getDueCards,
   getAllCardsForPractice,
   processCardReview,
 } from '../../lib/srs-engine';
+
+export type StudyMode = 'classic' | 'dynamic';
 export interface CardEvaluation {
   isReadingCorrect: boolean;
   isMeaningCorrect: boolean;
@@ -22,6 +25,8 @@ export interface ReviewState {
   selectedDeckId: string | null;
   selectedDeckName: string;
   isPracticeMode: boolean;
+  studyMode: StudyMode;
+  deckPool: DueCardWithContext[];
   showMethodModal: boolean;
   pendingSelection: {
     deckId: string;
@@ -49,12 +54,19 @@ export interface ReviewState {
 
   // Getters / Selectores
   getCurrentCard: () => DueCardWithContext | null;
+  getFailedPracticeCards: () => DueCardWithContext[];
 
   // Acciones
   fetchDecksData: () => Promise<void>;
   promptStudyMethod: (deckId: string, deckName: string, hasDue: boolean) => void;
   setShowMethodModal: (show: boolean) => void;
-  startSession: (deckId: string, deckName: string, practiceMode?: boolean) => Promise<void>;
+  startSession: (
+    deckId: string,
+    deckName: string,
+    practiceMode?: boolean,
+    studyMode?: StudyMode,
+    overrideCards?: DueCardWithContext[]
+  ) => Promise<boolean>;
   exitSession: () => void;
   setInputReading: (val: string) => void;
   setInputMeaning: (val: string) => void;
@@ -83,6 +95,8 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
   selectedDeckId: null,
   selectedDeckName: '',
   isPracticeMode: false,
+  studyMode: 'classic',
+  deckPool: [],
   showMethodModal: false,
   pendingSelection: null,
 
@@ -105,6 +119,19 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
     return dueCards[currentIndex] || null;
   },
 
+  getFailedPracticeCards: () => {
+    const { dueCards, sessionFailedCardIds } = get();
+    const seen = new Set<string>();
+    const failed: DueCardWithContext[] = [];
+    for (const card of dueCards) {
+      if (sessionFailedCardIds.has(card.id) && !seen.has(card.id)) {
+        seen.add(card.id);
+        failed.push(card);
+      }
+    }
+    return failed;
+  },
+
   fetchDecksData: async () => {
     set({ loading: true });
     try {
@@ -119,9 +146,9 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
 
   promptStudyMethod: (deckId, deckName, hasDue) => {
     const targetDeck = get().decksList.find((d) => d.id === deckId);
-    // Solo los mazos de japonés tienen otra opción (la práctica de conjugaciones): los demás empiezan directo
-    if (targetDeck?.type === 'custom' || !targetDeck?.languageCode?.startsWith('ja')) {
-      get().startSession(deckId, deckName, !hasDue);
+    // Solo los mazos personalizados empiezan directo; los mazos de idioma ofrecen Clásico, Dinámico (y Conjugaciones en japonés)
+    if (targetDeck?.type === 'custom') {
+      get().startSession(deckId, deckName, !hasDue, 'classic');
       return;
     }
     set({
@@ -132,28 +159,24 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
 
   setShowMethodModal: (show) => set({ showMethodModal: show }),
 
-  startSession: async (deckId, deckName, practiceMode = false) => {
-    set({
-      loading: true,
-      selectedDeckId: deckId,
-      selectedDeckName: deckName,
-      isPracticeMode: practiceMode,
-      sessionCompleted: false,
-      sessionCount: 0,
-      currentIndex: 0,
-      sessionFailedCardIds: new Set<string>(),
-      inputReading: '',
-      inputMeaning: '',
-      isChecked: false,
-      evaluation: null,
-      isProcessing: false,
-    });
+  startSession: async (deckId, deckName, practiceMode = false, studyMode = 'classic', overrideCards) => {
+    set({ loading: true });
 
     try {
-      let cards: DueCardWithContext[] = [];
-      cards = practiceMode
-        ? await getAllCardsForPractice(deckId)
-        : await getDueCards(deckId);
+      const allDeckCards = studyMode === 'dynamic' || practiceMode ? await getAllCardsForPractice(deckId) : [];
+      const cards = overrideCards
+        ? [...overrideCards]
+        : practiceMode
+          ? [...allDeckCards]
+          : await getDueCards(deckId);
+
+      if (studyMode === 'dynamic') {
+        const pool = allDeckCards;
+        // Si no hay suficientes palabras/opciones en el mazo, no iniciar el modo dinámico
+        if (pool.length < 3 || (cards.length > 0 && !canBuildDynamicSession(cards, pool))) {
+          return false;
+        }
+      }
 
       // Mezclar aleatoriamente (Fisher-Yates)
       for (let i = cards.length - 1; i > 0; i--) {
@@ -161,10 +184,27 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
         [cards[i], cards[j]] = [cards[j], cards[i]];
       }
 
-      set({ dueCards: cards });
+      set({
+        selectedDeckId: deckId,
+        selectedDeckName: deckName,
+        isPracticeMode: practiceMode,
+        studyMode,
+        deckPool: studyMode === 'dynamic' ? allDeckCards : [],
+        sessionCompleted: false,
+        sessionCount: 0,
+        currentIndex: 0,
+        sessionFailedCardIds: new Set<string>(),
+        inputReading: '',
+        inputMeaning: '',
+        isChecked: false,
+        evaluation: null,
+        isProcessing: false,
+        dueCards: cards,
+      });
+      return true;
     } catch (e) {
       console.warn('Error al cargar tarjetas de sesión en reviewStore:', e);
-      set({ dueCards: [] });
+      return false;
     } finally {
       set({ loading: false });
     }
@@ -174,6 +214,8 @@ export const useReviewStore = create<ReviewState>((set, get) => ({
     set({
       selectedDeckId: null,
       selectedDeckName: '',
+      studyMode: 'classic',
+      deckPool: [],
       sessionCompleted: false,
       dueCards: [],
       currentIndex: 0,

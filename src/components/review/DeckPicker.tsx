@@ -1,9 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useCallback } from 'react';
-import { FlatList, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { FlatList, Platform, StyleSheet, Text, View } from 'react-native';
 import { ALL_LANGUAGES, DeckWithStats, SUPPORTED_LANGUAGES } from '../../../lib/deck-service';
 import { Shadows, Spacing, Typography } from '../../constants/theme';
 import { useTranslation } from '../../i18n';
+import { PressableScale } from '../PressableScale';
 
 interface DeckPickerProps {
   decks: DeckWithStats[];
@@ -17,78 +18,95 @@ export function DeckPicker({ decks, colors, onSelectDeck, onGoToDecks }: DeckPic
   const { t } = useTranslation();
   const totalDue = decks.reduce((acc, d) => acc + (d.dueCount || 0), 0);
 
-  const renderItem = useCallback(({ item }: { item: DeckWithStats }) => {
-    const isCustom = item.type === 'custom';
-    const langMeta = ALL_LANGUAGES.find((l) => l.code === item.languageCode) || SUPPORTED_LANGUAGES[0];
-    const dueCount = item.dueCount || 0;
-    const cardsInReview = item.activeCardsCount !== undefined ? item.activeCardsCount : (item.wordCount || 0);
-    const hasDue = dueCount > 0;
+  const renderItem = useCallback(
+    ({ item }: { item: DeckWithStats }) => {
+      const isCustom = item.type === 'custom';
+      const langMeta = ALL_LANGUAGES.find((l) => l.code === item.languageCode) || SUPPORTED_LANGUAGES[0];
+      const dueCount = item.dueCount || 0;
+      const cardsInReview = item.activeCardsCount !== undefined ? item.activeCardsCount : item.wordCount || 0;
+      const hasDue = dueCount > 0;
+      const accent = isCustom ? '#10B981' : colors.primary;
 
-    return (
-      <TouchableOpacity
-        style={[
-          styles.gridCard,
-          {
-            backgroundColor: colors.surface,
-            borderColor: hasDue ? (isCustom ? '#10B981' : colors.primary) : colors.border,
-          },
-        ]}
-        activeOpacity={0.75}
-        onPress={() => onSelectDeck(item.id, item.name, hasDue)}
-      >
-        <View style={styles.gridCardTopRow}>
-          {isCustom ? (
+      return (
+        <PressableScale
+          style={[
+            styles.gridCard,
+            {
+              backgroundColor: colors.surface,
+              borderColor: hasDue ? accent : colors.border,
+            },
+          ]}
+          scaleTo={0.97}
+          onPress={() => onSelectDeck(item.id, item.name, hasDue)}
+        >
+          <View style={styles.gridCardTopRow}>
+            <View
+              style={[
+                styles.iconBox,
+                {
+                  backgroundColor: isCustom ? 'rgba(16, 185, 129, 0.14)' : 'rgba(59, 130, 246, 0.14)',
+                },
+              ]}
+            >
+              {isCustom ? (
+                <Ionicons name="layers" size={18} color="#10B981" />
+              ) : (
+                <Text style={styles.gridFlagEmoji}>{langMeta.flag}</Text>
+              )}
+            </View>
+
+            <Text
+              style={[
+                styles.gridDueText,
+                { color: hasDue ? '#F59E0B' : colors.textMuted },
+              ]}
+              numberOfLines={1}
+              adjustsFontSizeToFit={true}
+            >
+              {hasDue
+                ? dueCount === 1
+                  ? t('review.pendingCard', { count: dueCount })
+                  : t('review.pendingCards', { count: dueCount })
+                : t('review.upToDate')}
+            </Text>
+          </View>
+
+          <View style={styles.gridCardBody}>
+            <Text style={[styles.gridCardTitle, { color: colors.text }]} numberOfLines={2}>
+              {item.name}
+            </Text>
+            <Text style={[styles.gridCardSub, { color: colors.textMuted }]} numberOfLines={1}>
+              {isCustom ? t('decks.custom') : langMeta?.label || 'General'} • {cardsInReview}{' '}
+              {cardsInReview === 1
+                ? isCustom
+                  ? t('deckDetail.card')
+                  : t('deckDetail.word')
+                : isCustom
+                  ? t('deckDetail.cards')
+                  : t('deckDetail.words')}
+            </Text>
+          </View>
+
+          <View style={styles.gridCardFooter}>
+            <Text
+              style={[
+                styles.gridCardActionText,
+                { color: hasDue ? accent : colors.textMuted },
+              ]}
+            >
+              {hasDue ? t('review.reviewNow') : t('review.practice')}
+            </Text>
             <Ionicons
-              name="layers"
-              size={22}
-              color="#10B981"
+              name="chevron-forward"
+              size={14}
+              color={hasDue ? accent : colors.textMuted}
             />
-          ) : (
-            <Text style={styles.gridFlagEmoji}>{langMeta.flag}</Text>
-          )}
-
-          <Text
-            style={[
-              styles.gridDueText,
-              { color: hasDue ? '#F59E0B' : colors.textMuted },
-            ]}
-            numberOfLines={1}
-            adjustsFontSizeToFit={true}
-          >
-            {hasDue
-              ? (dueCount === 1 ? t('review.pendingCard', { count: dueCount }) : t('review.pendingCards', { count: dueCount }))
-              : t('review.upToDate')}
-          </Text>
-        </View>
-
-        <View style={styles.gridCardBody}>
-          <Text style={[styles.gridCardTitle, { color: colors.text }]} numberOfLines={2}>
-            {item.name}
-          </Text>
-          <Text style={[styles.gridCardSub, { color: colors.textMuted }]} numberOfLines={1}>
-            {isCustom ? t('decks.custom') : (langMeta?.label || 'General')} • {cardsInReview}{' '}
-            {cardsInReview === 1 ? (isCustom ? t('deckDetail.card') : t('deckDetail.word')) : (isCustom ? t('deckDetail.cards') : t('deckDetail.words'))}
-          </Text>
-        </View>
-
-        <View style={styles.gridCardFooter}>
-          <Text
-            style={[
-              styles.gridCardActionText,
-              { color: hasDue ? (isCustom ? '#10B981' : colors.primary) : colors.textMuted },
-            ]}
-          >
-            {hasDue ? t('review.reviewNow') : t('review.practice')}
-          </Text>
-          <Ionicons
-            name="chevron-forward"
-            size={14}
-            color={hasDue ? (isCustom ? '#10B981' : colors.primary) : colors.textMuted}
-          />
-        </View>
-      </TouchableOpacity>
-    );
-  }, [colors, onSelectDeck, t]);
+          </View>
+        </PressableScale>
+      );
+    },
+    [colors, onSelectDeck, t]
+  );
 
   return (
     <>
@@ -97,27 +115,29 @@ export function DeckPicker({ decks, colors, onSelectDeck, onGoToDecks }: DeckPic
           <Text style={[styles.selectionHeadline, { color: colors.text }]}>{t('review.chooseDeckToReview')}</Text>
           <Text style={[styles.selectionSubhead, { color: totalDue > 0 ? colors.primary : colors.textMuted }]}>
             {totalDue > 0
-              ? (totalDue === 1 ? t('review.pendingCard', { count: totalDue }) : t('review.pendingCards', { count: totalDue }))
+              ? totalDue === 1
+                ? t('review.pendingCard', { count: totalDue })
+                : t('review.pendingCards', { count: totalDue })
               : t('review.allUpToDate')}
           </Text>
         </View>
       )}
 
-
       {decks.length === 0 ? (
         <View style={styles.emptyGridContainer}>
-          <Ionicons name="albums-outline" size={54} color={colors.textMuted} />
+          <View style={[styles.emptyEmblem, { backgroundColor: 'rgba(59, 130, 246, 0.12)' }]}>
+            <Ionicons name="albums-outline" size={34} color={colors.primary} />
+          </View>
           <Text style={[styles.emptyGridTitle, { color: colors.text }]}>{t('review.noCardsDue')}</Text>
           <Text style={[styles.emptyGridSub, { color: colors.textMuted }]}>
             {t('review.noCardsDueSub')}
           </Text>
-          <TouchableOpacity
-            style={[styles.primaryBtn, { backgroundColor: colors.primary, marginTop: Spacing.md }]}
+          <PressableScale
+            style={[styles.primaryBtn, { backgroundColor: colors.primary, marginTop: Spacing.lg }]}
             onPress={onGoToDecks}
           >
-            <Ionicons name="add" size={20} color="#FFF" style={{ marginRight: 6 }} />
             <Text style={styles.primaryBtnText}>{t('review.goToMyDecks')}</Text>
-          </TouchableOpacity>
+          </PressableScale>
         </View>
       ) : (
         <FlatList
@@ -140,18 +160,17 @@ export function DeckPicker({ decks, colors, onSelectDeck, onGoToDecks }: DeckPic
 
 const styles = StyleSheet.create({
   primaryBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    minHeight: 50,
     paddingHorizontal: Spacing.xl,
     paddingVertical: Spacing.md,
     borderRadius: 14,
-    marginBottom: Spacing.md,
     width: '100%',
+    alignItems: 'center',
     justifyContent: 'center',
   },
   primaryBtnText: {
     color: '#FFF',
-    fontWeight: 'bold',
+    fontWeight: '700',
     fontSize: 16,
   },
   selectionHeader: {
@@ -179,7 +198,7 @@ const styles = StyleSheet.create({
   },
   gridCard: {
     flex: 1,
-    minHeight: 146,
+    minHeight: 148,
     borderRadius: 16,
     borderWidth: 1,
     paddingHorizontal: 12,
@@ -192,15 +211,25 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 6,
+  },
+  iconBox: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   gridFlagEmoji: {
-    fontSize: 22,
+    fontSize: 18,
     includeFontPadding: false,
   },
   gridDueText: {
     fontSize: 12,
     fontWeight: '600',
     includeFontPadding: false,
+    flexShrink: 1,
+    textAlign: 'right',
   },
   gridCardBody: {
     marginVertical: Spacing.xs,
@@ -231,9 +260,17 @@ const styles = StyleSheet.create({
     padding: Spacing.xl,
     paddingBottom: 80,
   },
+  emptyEmblem: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: Spacing.md,
+  },
   emptyGridTitle: {
     ...Typography.h2,
-    marginTop: Spacing.md,
+    fontWeight: '700',
     marginBottom: Spacing.xs,
     textAlign: 'center',
   },

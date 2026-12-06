@@ -3,7 +3,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { speakCard } from '../../../lib/audio-service';
+import { DynamicOption, DynamicQuestion } from '../../../lib/dynamic-options';
 import { getCardMediaUris, isMediaPlaceholder } from '../../../lib/media-service';
+import { PressableScale } from '../PressableScale';
 import { CardVideo } from '../media/CardVideo';
 import { CardImage } from '../media/CardImage';
 import { detectTextLanguage, formatJapaneseReading } from '../../../lib/japanese-utils';
@@ -11,7 +13,7 @@ import { DueCardWithContext } from '../../../lib/srs-engine';
 import { parseAux } from '../../../lib/word-aux';
 import { Spacing, Typography } from '../../constants/theme';
 import { useTranslation } from '../../i18n';
-import { CardEvaluation } from '../../stores/reviewStore';
+import { CardEvaluation, StudyMode } from '../../stores/reviewStore';
 import { ReviewTextInputSection } from './ReviewTextInputSection';
 import { SyllableBreakdownView } from './SyllableBreakdownView';
 
@@ -38,6 +40,11 @@ interface ReviewCardProps {
   frontStyle: object;
   backStyle: object;
   onSubmitText: () => void;
+  studyMode?: StudyMode;
+  dynamicQuestion?: DynamicQuestion | null;
+  selectedDynamicOptionId?: string | null;
+  selectedDynamicOptionLabel?: string | null;
+  onSelectDynamicOption?: (option: DynamicOption) => void;
 }
 
 /** Tarjeta de repaso con giro 3D: frente con la pregunta, dorso con la respuesta. */
@@ -53,10 +60,16 @@ export function ReviewCard({
   frontStyle,
   backStyle,
   onSubmitText,
+  studyMode = 'classic',
+  dynamicQuestion = null,
+  selectedDynamicOptionId = null,
+  selectedDynamicOptionLabel = null,
+  onSelectDynamicOption,
 }: ReviewCardProps) {
   const { t } = useTranslation();
   const isIdeographic = lang.startsWith('zh') || lang.startsWith('ja');
   const isJapanese = lang.startsWith('ja');
+  const isDynamic = studyMode === 'dynamic' && !isCustomCard && Boolean(dynamicQuestion);
 
   const aux = useMemo(() => parseAux(currentCard.auxiliaryInfo), [currentCard.auxiliaryInfo]);
   const kanjiReadings = aux.kanjiReadings;
@@ -75,9 +88,13 @@ export function ReviewCard({
   return (
     <View>
       {/* Guía sobre la tarjeta. Al responder se oculta pero conserva su lugar: así la tarjeta no salta al girar */}
-      {isIdeographic && !asksForMeaning && !isCustomCard && (
+      {(isDynamic || (isIdeographic && !asksForMeaning && !isCustomCard)) && (
         <Text style={[styles.optionsGuidanceText, { color: colors.textMuted, opacity: isChecked ? 0 : 1 }]}>
-          {t('review.answerAnyOption')}
+          {isDynamic
+            ? dynamicQuestion?.type === 'meaning'
+              ? t('review.dynamicChooseMeaning')
+              : t('review.dynamicChooseReading')
+            : t('review.answerAnyOption')}
         </Text>
       )}
     <View style={styles.flipContainer}>
@@ -131,16 +148,49 @@ export function ReviewCard({
               {currentCard.displayText}
             </Text>
 
-            {/* Formulario de respuestas (teclado) aislado para latencia cero */}
-            {!isChecked && (
-              <ReviewTextInputSection
-                isIdeographic={isIdeographic}
-                languageCode={lang}
-                meaningOnly={asksForMeaning}
-                onSubmit={onSubmitText}
-                colors={colors}
-              />
-            )}
+            {/* En modo dinámico muestra 3 opciones similares; en modo clásico el teclado */}
+            {!isChecked &&
+              (isDynamic && dynamicQuestion ? (
+                <View style={styles.dynamicOptionsList}>
+                  {dynamicQuestion.options.map((opt) => {
+                    const isSelected = selectedDynamicOptionId === opt.id;
+                    const highlightColor = opt.isCorrect ? '#10B981' : colors.danger;
+                    return (
+                      <PressableScale
+                        key={opt.id}
+                        style={[
+                          styles.dynamicOptionBtn,
+                          {
+                            backgroundColor: isSelected ? `${highlightColor}1A` : colors.surfaceHighlight,
+                            borderColor: isSelected ? highlightColor : colors.border,
+                          },
+                        ]}
+                        scaleTo={0.98}
+                        disabled={Boolean(selectedDynamicOptionId) || isChecked}
+                        onPress={() => onSelectDynamicOption?.(opt)}
+                      >
+                        <Text
+                          style={[
+                            styles.dynamicOptionText,
+                            { color: isSelected ? highlightColor : colors.text },
+                          ]}
+                          numberOfLines={2}
+                        >
+                          {opt.label}
+                        </Text>
+                      </PressableScale>
+                    );
+                  })}
+                </View>
+              ) : (
+                <ReviewTextInputSection
+                  isIdeographic={isIdeographic}
+                  languageCode={lang}
+                  meaningOnly={asksForMeaning}
+                  onSubmit={onSubmitText}
+                  colors={colors}
+                />
+              ))}
           </>
         )}
       </Animated.View>
@@ -259,8 +309,16 @@ export function ReviewCard({
               <Text style={[styles.flipBackMeaningText, { color: colors.text }]} numberOfLines={2}>
                 {meaningsList.join(', ')}
               </Text>
-
             </View>
+
+            {studyMode === 'dynamic' &&
+              evaluation &&
+              !evaluation.isReadingCorrect &&
+              Boolean(selectedDynamicOptionLabel) && (
+                <Text style={[styles.dynamicChoiceFeedback, { color: colors.danger }]} numberOfLines={1}>
+                  {t('review.dynamicYourChoice', { choice: selectedDynamicOptionLabel })}
+                </Text>
+              )}
           </>
         )}
       </Animated.View>
@@ -383,6 +441,32 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '500',
     marginBottom: Spacing.sm,
+  },
+  dynamicOptionsList: {
+    width: '100%',
+    marginTop: Spacing.md,
+    gap: Spacing.sm,
+  },
+  dynamicOptionBtn: {
+    width: '100%',
+    minHeight: 50,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  dynamicOptionText: {
+    fontSize: 16,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  dynamicChoiceFeedback: {
+    fontSize: 13,
+    fontWeight: '600',
+    marginTop: Spacing.xs,
+    textAlign: 'center',
   },
   customFrontBox: {
     flex: 1,

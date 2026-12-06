@@ -306,6 +306,7 @@ export async function getAllCardsForPractice(deckId?: string): Promise<DueCardWi
       deckId: words.deckId,
       languageCode: decks.languageCode,
       deckType: decks.type,
+      deckAnswerMode: decks.answerMode,
       auxiliaryInfo: words.auxiliaryInfo,
       wordMeanings: words.meanings,
     })
@@ -458,8 +459,9 @@ export function formatNextReviewTime(due: Date | string | number | null | undefi
  * - Escalón 6 (De ahí para arriba): FSRS exponencial según dificultad y estabilidad (2, 3, 5, 8+ días).
  *
  * Solo la PRIMERA respuesta de la sesión cuenta para el SRS. Si la tarjeta ya se falló en esta
- * sesión (options.wasFailedInSession), las repeticiones posteriores son práctica: no modifican
- * estabilidad, dificultad ni fecha (la fecha ya quedó fijada a +4 h por el fallo).
+ * sesión (options.wasFailedInSession), las repeticiones posteriores son práctica dentro de la misma
+ * sesión y no modifican estabilidad, dificultad ni fecha: la tarjeta sigue pendiente (due <= now)
+ * para que pueda repasarse nuevamente al terminar la sesión o más tarde.
  */
 export async function processCardReview(
   cardId: string,
@@ -473,7 +475,7 @@ export async function processCardReview(
   }
 
   const currentItem = currentItems[0];
-  if (options?.wasFailedInSession && rating === Rating.Again) return currentItem;
+  if (options?.wasFailedInSession) return currentItem;
 
   const fsrsCard = toFsrsCard(currentItem);
   const now = new Date();
@@ -505,9 +507,9 @@ export async function processCardReview(
     scheduledDays = 0;
     finalDue = new Date(now.getTime() - 1000); // Due de inmediato
   }
-  // 2. Si es una tarjeta Nueva (primer repaso tras aprenderla) o se acertó tras haberla fallado en la sesión:
+  // 2. Si es una tarjeta Nueva o venía fallada pendiente de repaso (prevIntervalHours === 0):
   // Primer escalón mínimo: dentro de 4 horas para consolidar el primer impacto
-  else if (isNewCard || options?.wasFailedInSession) {
+  else if (isNewCard || prevIntervalHours === 0) {
     scheduledDays = 0;
     finalDue = new Date(now.getTime() + 4 * 60 * 60 * 1000); // +4 horas
   }

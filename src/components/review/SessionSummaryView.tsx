@@ -1,16 +1,20 @@
 import { memo } from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { Spacing, Typography } from '../../constants/theme';
+import Animated, { FadeInDown } from 'react-native-reanimated';
+import { Shadows, Spacing, Typography } from '../../constants/theme';
 import { useTranslation } from '../../i18n';
+import { PressableScale } from '../PressableScale';
 
 export interface SessionSummaryViewProps {
   sessionCompleted: boolean;
   sessionCount: number;
   selectedDeckName: string;
   failedCount?: number;
+  isPracticeMode?: boolean;
   colors: {
     background: string;
+    surface: string;
     surfaceHighlight: string;
     border: string;
     primary: string;
@@ -22,11 +26,13 @@ export interface SessionSummaryViewProps {
   onReviewDueAgain?: () => void;
 }
 
+/** Resumen moderno al finalizar un repaso o al abrir un mazo ya al día. */
 export const SessionSummaryView = memo(function SessionSummaryView({
   sessionCompleted,
   sessionCount,
   selectedDeckName,
   failedCount = 0,
+  isPracticeMode = false,
   colors,
   onExitSession,
   onPracticeAll,
@@ -34,74 +40,108 @@ export const SessionSummaryView = memo(function SessionSummaryView({
 }: SessionSummaryViewProps) {
   const { t } = useTranslation();
   const hasErrors = failedCount > 0;
+  const accentColor = hasErrors ? '#F59E0B' : '#10B981';
+  const iconBg = hasErrors ? 'rgba(245, 158, 11, 0.14)' : 'rgba(16, 185, 129, 0.14)';
+
+  const title = hasErrors
+    ? t('review.pendingReinforceTitle')
+    : sessionCompleted
+      ? t('review.completedTitle')
+      : t('review.deckCompletedTitle');
+
+  const subtitle = hasErrors
+    ? isPracticeMode
+      ? failedCount === 1
+        ? t('review.practiceErrorsOne')
+        : t('review.practiceErrorsMany', { count: failedCount })
+      : failedCount === 1
+        ? t('review.pendingReinforceOne')
+        : t('review.pendingReinforceMany', { count: failedCount })
+    : sessionCompleted
+      ? sessionCount === 1
+        ? t('review.sessionCompletedOne')
+        : t('review.sessionCompletedMany', { count: sessionCount })
+      : t('review.deckCompletedSub');
+
+  const showStatsCard = sessionCompleted || hasErrors;
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.background, paddingTop: Spacing.sm }]}>
-      <View style={styles.completedBox}>
-        <View style={[styles.completedIconBox, { backgroundColor: colors.surfaceHighlight, borderColor: colors.border }]}>
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
+      <Animated.View entering={FadeInDown.duration(260)} style={styles.content}>
+        <View style={[styles.statusEmblem, { backgroundColor: iconBg }]}>
           <Ionicons
-            name={hasErrors ? 'refresh-circle-outline' : 'trophy'}
-            size={54}
-            color={hasErrors ? '#F59E0B' : colors.primary}
+            name={hasErrors ? 'refresh' : 'checkmark-done'}
+            size={34}
+            color={accentColor}
           />
         </View>
 
-        <Text style={[styles.completedTitle, { color: colors.text }]}>
-          {hasErrors
-            ? 'Tarjetas para reforzar'
-            : sessionCompleted
-            ? t('review.completedTitle')
-            : t('review.deckCompletedTitle')}
-        </Text>
+        <Text style={[styles.title, { color: colors.text }]}>{title}</Text>
 
-        <Text style={[styles.completedSub, { color: colors.textMuted }]}>
-          {hasErrors
-            ? `Tuviste ${failedCount} tarjeta(s) con errores en esta sesión. Siguen pendientes en el mazo para que las sigas repasando.`
-            : sessionCompleted
-            ? t('review.sessionCompletedSub', { count: sessionCount, name: selectedDeckName })
-            : t('review.deckCompletedSub', { name: selectedDeckName })}
-        </Text>
-
-        {hasErrors && onReviewDueAgain && (
-          <TouchableOpacity
-            style={[styles.primaryBtn, { backgroundColor: colors.primary, marginBottom: 10 }]}
-            onPress={onReviewDueAgain}
-            activeOpacity={0.8}
-          >
-            <Ionicons name="repeat" size={20} color="#FFF" style={{ marginRight: 6 }} />
-            <Text style={styles.primaryBtnText}>Repasar pendientes ahora</Text>
-          </TouchableOpacity>
-        )}
-
-        <TouchableOpacity
-          style={[
-            hasErrors ? styles.secondaryBtn : styles.primaryBtn,
-            { backgroundColor: hasErrors ? colors.surfaceHighlight : colors.primary, borderColor: colors.border },
-          ]}
-          onPress={onExitSession}
-          activeOpacity={0.8}
-        >
-          <Ionicons
-            name="albums-outline"
-            size={20}
-            color={hasErrors ? colors.text : '#FFF'}
-            style={{ marginRight: 6 }}
-          />
-          <Text style={hasErrors ? [styles.secondaryBtnText, { color: colors.text }] : styles.primaryBtnText}>
-            {t('review.backToDecks')}
+        {Boolean(selectedDeckName) && (
+          <Text style={[styles.deckName, { color: colors.primary }]} numberOfLines={1}>
+            {selectedDeckName}
           </Text>
-        </TouchableOpacity>
-
-        {!hasErrors && (
-          <TouchableOpacity
-            style={[styles.secondaryBtn, { backgroundColor: colors.surfaceHighlight, borderColor: colors.border }]}
-            onPress={onPracticeAll}
-            activeOpacity={0.8}
-          >
-            <Text style={[styles.secondaryBtnText, { color: colors.primary }]}>{t('review.practiceAll')}</Text>
-          </TouchableOpacity>
         )}
-      </View>
+
+        <Text style={[styles.subtitle, { color: colors.textMuted }]}>{subtitle}</Text>
+
+        {showStatsCard && (
+          <View style={[styles.statsCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <View style={styles.statColumn}>
+              <Text style={[styles.statValue, { color: colors.text }]}>{sessionCount}</Text>
+              <Text style={[styles.statLabel, { color: colors.textMuted }]}>{t('review.statReviewed')}</Text>
+            </View>
+            <View style={[styles.statDivider, { backgroundColor: colors.border }]} />
+            <View style={styles.statColumn}>
+              <Text style={[styles.statValue, { color: hasErrors ? '#F59E0B' : '#10B981' }]}>
+                {failedCount}
+              </Text>
+              <Text style={[styles.statLabel, { color: colors.textMuted }]}>
+                {hasErrors ? (isPracticeMode ? t('review.statErrors') : t('review.statPending')) : t('review.statErrors')}
+              </Text>
+            </View>
+          </View>
+        )}
+
+        <View style={styles.actionsColumn}>
+          {hasErrors && onReviewDueAgain ? (
+            <>
+              <PressableScale
+                style={[styles.primaryBtn, { backgroundColor: colors.primary }]}
+                onPress={onReviewDueAgain}
+              >
+                <Text style={styles.primaryBtnText}>
+                  {isPracticeMode ? t('review.practiceErrorsNow') : t('review.reviewPendingNow')}
+                </Text>
+              </PressableScale>
+
+              <PressableScale
+                style={[styles.secondaryBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
+                onPress={onExitSession}
+              >
+                <Text style={[styles.secondaryBtnText, { color: colors.text }]}>{t('review.backToDecks')}</Text>
+              </PressableScale>
+            </>
+          ) : (
+            <>
+              <PressableScale
+                style={[styles.primaryBtn, { backgroundColor: colors.primary }]}
+                onPress={onExitSession}
+              >
+                <Text style={styles.primaryBtnText}>{t('review.backToDecks')}</Text>
+              </PressableScale>
+
+              <PressableScale
+                style={[styles.secondaryBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
+                onPress={onPracticeAll}
+              >
+                <Text style={[styles.secondaryBtnText, { color: colors.primary }]}>{t('review.practiceAll')}</Text>
+              </PressableScale>
+            </>
+          )}
+        </View>
+      </Animated.View>
     </View>
   );
 });
@@ -110,60 +150,98 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
-  completedBox: {
+  content: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    padding: Spacing.xl,
-    paddingBottom: 70,
+    paddingHorizontal: Spacing.xl,
+    paddingBottom: Spacing.xl,
   },
-  completedIconBox: {
-    width: 90,
-    height: 90,
-    borderRadius: 45,
+  statusEmblem: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: Spacing.lg,
-    borderWidth: 1,
   },
-  completedTitle: {
-    ...Typography.h1,
-    marginBottom: Spacing.xs,
+  title: {
+    ...Typography.h2,
+    fontSize: 26,
+    fontWeight: '700',
+    textAlign: 'center',
+    letterSpacing: -0.3,
+  },
+  deckName: {
+    fontSize: 15,
+    fontWeight: '600',
+    marginTop: 6,
     textAlign: 'center',
   },
-  completedSub: {
+  subtitle: {
     ...Typography.body,
-    textAlign: 'center',
-    marginBottom: Spacing.xl,
+    fontSize: 15,
     lineHeight: 22,
+    textAlign: 'center',
+    marginTop: Spacing.sm,
+    marginBottom: Spacing.lg,
   },
-  primaryBtn: {
+  statsCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: Spacing.xl,
-    paddingVertical: Spacing.md,
-    borderRadius: 14,
-    marginBottom: Spacing.md,
     width: '100%',
+    borderRadius: 16,
+    borderWidth: 1,
+    paddingVertical: Spacing.md,
+    marginBottom: Spacing.xl,
+    ...Shadows.card,
+  },
+  statColumn: {
+    flex: 1,
+    alignItems: 'center',
     justifyContent: 'center',
+  },
+  statValue: {
+    fontSize: 24,
+    fontWeight: '700',
+  },
+  statLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  statDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 36,
+  },
+  actionsColumn: {
+    width: '100%',
+    gap: Spacing.sm + 2,
+  },
+  primaryBtn: {
+    width: '100%',
+    minHeight: 52,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: Spacing.lg,
   },
   primaryBtnText: {
     color: '#FFF',
-    fontWeight: 'bold',
+    fontWeight: '700',
     fontSize: 16,
   },
   secondaryBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: Spacing.xl,
-    paddingVertical: Spacing.md,
+    width: '100%',
+    minHeight: 52,
     borderRadius: 14,
     borderWidth: 1,
-    width: '100%',
+    alignItems: 'center',
     justifyContent: 'center',
+    paddingHorizontal: Spacing.lg,
   },
   secondaryBtnText: {
     fontWeight: '600',
-    fontSize: 16,
+    fontSize: 15,
   },
 });

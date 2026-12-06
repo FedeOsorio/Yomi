@@ -3,6 +3,7 @@ import { Modal, Pressable, StyleSheet, Text, TouchableOpacity, View } from 'reac
 import { Ionicons } from '@expo/vector-icons';
 import { Shadows, Spacing } from '../../constants/theme';
 import { useTranslation } from '../../i18n';
+import { PressableScale } from '../PressableScale';
 
 export interface ReviewMethodModalProps {
   visible: boolean;
@@ -22,20 +23,23 @@ export interface ReviewMethodModalProps {
   };
   onClose: () => void;
   onSelectClassic: () => void;
+  onSelectDynamic: () => void;
   onSelectConjugation?: () => void;
 }
 
-/** Cómo estudiar un mazo de japonés: el repaso clásico o la práctica de conjugaciones. */
+/** Cómo estudiar un mazo de idioma: repaso clásico, modo dinámico o práctica de conjugaciones (japonés). */
 export const ReviewMethodModal = memo(function ReviewMethodModal({
   visible,
   pendingSelection,
   colors,
   onClose,
   onSelectClassic,
+  onSelectDynamic,
   onSelectConjugation,
 }: ReviewMethodModalProps) {
-  const isJapanese = pendingSelection?.languageCode === 'ja-JP';
+  const isJapanese = Boolean(pendingSelection?.languageCode?.startsWith('ja'));
   const { t } = useTranslation();
+
   return (
     <Modal
       visible={visible}
@@ -68,17 +72,19 @@ export const ReviewMethodModal = memo(function ReviewMethodModal({
             {t('review.howToStudy')}
           </Text>
 
-          {/* Opción 1: Modo Clásico (Teclado) */}
-          <TouchableOpacity
+          {/* Opción 1: Modo Clásico */}
+          <PressableScale
             style={[styles.methodOptionCard, { backgroundColor: colors.surfaceHighlight, borderColor: colors.border }]}
-            activeOpacity={0.8}
+            scaleTo={0.98}
             onPress={onSelectClassic}
           >
             <View style={[styles.methodIconBox, { backgroundColor: colors.surface }]}>
               <Ionicons name="create-outline" size={24} color={colors.text} />
             </View>
             <View style={styles.methodTextCol}>
-              <Text style={[styles.methodTitle, { color: colors.text }]} numberOfLines={1}>{t('review.classicMode')}</Text>
+              <Text style={[styles.methodTitle, { color: colors.text }]} numberOfLines={1}>
+                {t('review.classicMode')}
+              </Text>
               <Text style={[styles.methodDesc, { color: colors.textMuted }]} numberOfLines={2}>
                 {t('review.classicModeDesc')}
               </Text>
@@ -86,13 +92,41 @@ export const ReviewMethodModal = memo(function ReviewMethodModal({
             <View style={styles.trailingIconBox}>
               <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
             </View>
-          </TouchableOpacity>
+          </PressableScale>
 
-          {/* Opción 2: Práctica de Conjugaciones (Solo mazos de japonés) */}
+          {/* Opción 2: Modo Dinámico (3 opciones similares) */}
+          <PressableScale
+            style={[
+              styles.methodOptionCard,
+              {
+                backgroundColor: 'rgba(16, 185, 129, 0.1)',
+                borderColor: '#10B981',
+              },
+            ]}
+            scaleTo={0.98}
+            onPress={onSelectDynamic}
+          >
+            <View style={[styles.methodIconBox, { backgroundColor: '#10B981' }]}>
+              <Ionicons name="options-outline" size={24} color="#FFF" />
+            </View>
+            <View style={styles.methodTextCol}>
+              <Text style={[styles.methodTitle, { color: colors.text }]} numberOfLines={1}>
+                {t('review.dynamicMode')}
+              </Text>
+              <Text style={[styles.methodDesc, { color: colors.textMuted }]} numberOfLines={2}>
+                {t('review.dynamicModeDesc')}
+              </Text>
+            </View>
+            <View style={styles.trailingIconBox}>
+              <Ionicons name="chevron-forward" size={18} color="#10B981" />
+            </View>
+          </PressableScale>
+
+          {/* Opción 3: Práctica de Conjugaciones (Solo mazos de japonés) */}
           {isJapanese && onSelectConjugation && (
             <>
               <View style={[styles.sectionDivider, { backgroundColor: colors.border }]} />
-              <TouchableOpacity
+              <PressableScale
                 style={[
                   styles.methodOptionCard,
                   {
@@ -100,14 +134,16 @@ export const ReviewMethodModal = memo(function ReviewMethodModal({
                     borderColor: colors.primary,
                   },
                 ]}
-                activeOpacity={0.8}
+                scaleTo={0.98}
                 onPress={onSelectConjugation}
               >
                 <View style={[styles.methodIconBox, { backgroundColor: colors.primary }]}>
                   <Ionicons name="sparkles" size={24} color="#FFF" />
                 </View>
                 <View style={styles.methodTextCol}>
-                  <Text style={[styles.methodTitle, { color: colors.text }]} numberOfLines={1}>{t('review.conjugationMode')}</Text>
+                  <Text style={[styles.methodTitle, { color: colors.text }]} numberOfLines={1}>
+                    {t('review.conjugationMode')}
+                  </Text>
                   <Text style={[styles.methodDesc, { color: colors.textMuted }]} numberOfLines={2}>
                     {t('review.conjugationModeDesc')}
                   </Text>
@@ -115,7 +151,7 @@ export const ReviewMethodModal = memo(function ReviewMethodModal({
                 <View style={styles.trailingIconBox}>
                   <Ionicons name="chevron-forward" size={18} color={colors.primary} />
                 </View>
-              </TouchableOpacity>
+              </PressableScale>
             </>
           )}
         </Pressable>
